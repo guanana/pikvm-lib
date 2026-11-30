@@ -8,7 +8,7 @@ certifi==2025.10.5
     # via requests
 charset-normalizer==3.4.1
     # via requests
-idna==3.10
+idna==3.20
     # via requests
 pyotp==2.9.0
     # via pikvm-lib (pyproject.toml)
