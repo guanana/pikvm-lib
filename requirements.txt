@@ -6,15 +6,15 @@
 #
 certifi==2025.10.5
     # via requests
-charset-normalizer==3.4.1
+charset-normalizer==3.5.3
     # via requests
-idna==3.10
+idna==3.20
     # via requests
-pyotp==2.9.0
+pyotp==2.12.2
     # via pikvm-lib (pyproject.toml)
-requests==2.32.5
+requests==2.34.2
     # via pikvm-lib (pyproject.toml)
 urllib3==2.5.0
     # via requests
-websocket-client==1.8.0
+websocket-client==1.9.2
     # via pikvm-lib (pyproject.toml)
