@@ -8,13 +8,32 @@ from pikvm_lib.pikvm_streamer import PiKVMStreamer
 from pikvm_lib.pikvm_websocket import PiKVMWebsocket
 from pikvm_lib.pikvm_mouse import PiKVMMouse
 from pikvm_lib.pikvm_keyboard import PiKVMKeyboard
+from pikvm_lib.pikvm_aux.pikvm_aux import (DEFAULT_HTTP_TIMEOUT, DEFAULT_WS_TIMEOUT, DEFAULT_STREAMER_TIMEOUT,
+                                         DEFAULT_CHECK_TIMEOUT)
 
 class PiKVM(BuildPiKVM, PiKVMATX, PiKVMGPIO, PiKVMMSD, PiKVMStreamer, PiKVMMouse, PiKVMKeyboard):
 
-    def __init__(self, hostname, username, password, secret=None, schema="https", cert_trusted=False, ws_client='initialize'):
-        BuildPiKVM.__init__(self, hostname, username, password, secret, schema, cert_trusted)
+    def __init__(self, hostname, username, password, secret=None, schema="https", cert_trusted=False, ws_client='initialize',
+                 http_timeout=DEFAULT_HTTP_TIMEOUT, ws_timeout=DEFAULT_WS_TIMEOUT,
+                 streamer_timeout=DEFAULT_STREAMER_TIMEOUT):
+        """
+        Initializes the PiKVM client: checks the system info and, unless ws_client says otherwise, opens its websocket.
+
+        Parameters:
+        - hostname, username, password, secret, schema, cert_trusted: As BuildPiKVM.
+        - ws_client: 'initialize' (default) opens a websocket; None opens none until one is needed; anything else
+          is used as the websocket.
+        - http_timeout: Timeout of every HTTP request, as requests takes it (default is (10, 30): connect, read).
+        - ws_timeout: Seconds for every websocket's connect, and each recv, send and ping on it (default is 15).
+        - streamer_timeout: Seconds to wait for kvmd to report the streamer's video source online (default is 30).
+
+        A timeout of None waits as long as it takes.
+        """
+        BuildPiKVM.__init__(self, hostname, username, password, secret, schema, cert_trusted, http_timeout=http_timeout)
         PiKVMKeyboard.__init__(self)
         PiKVMMouse.__init__(self)
+        self.ws_timeout = ws_timeout
+        self.streamer_timeout = streamer_timeout
         
         if self.schema not in ["http", "https"]:
             self.logger.error("Schema must be http or https")
@@ -24,10 +43,27 @@ class PiKVM(BuildPiKVM, PiKVMATX, PiKVMGPIO, PiKVMMSD, PiKVMStreamer, PiKVMMouse
             requests.packages.urllib3.disable_warnings()
         self.systeminfo = self.get_system_info()
         if ws_client == 'initialize':
-            self.ws_client = PiKVMWebsocket(self.hostname, self.username, self.password, self.secret, self.certificate_trusted)
+            self.ws_client = self._new_websocket()
         else:
             self.ws_client = ws_client
         
+    def check_connection(self, timeout=DEFAULT_CHECK_TIMEOUT, reconnect=True):
+        """
+        Checks that kvmd still answers on the client's websocket (PiKVMWebsocket.check_connection): a ping and its
+        pong. Call it before sending input after the websocket has been idle, to find a connection the network
+        dropped, where sends go nowhere without an error.
+
+        Parameters:
+        - timeout: Seconds to wait for the pong (default is 3).
+        - reconnect: Reconnect when there is no pong (default is True).
+
+        Returns:
+        - bool: True if kvmd answered, False if not (or the client has no websocket).
+        """
+        if self.ws_client is None:
+            return False
+        return self.ws_client.check_connection(timeout=timeout, reconnect=reconnect)
+
 
     def attach_ws_client(self, ws_client: PiKVMWebsocket):
         """

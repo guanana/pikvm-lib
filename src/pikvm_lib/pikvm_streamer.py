@@ -5,73 +5,121 @@ import random
 import string
 import time
 
+import websocket
+
 from pikvm_lib.pikvm_aux.pikvm_endpoints_base import PiKVMEndpoints
-from pikvm_lib.pikvm_websocket import PiKVMWebsocket
+from pikvm_lib.pikvm_websocket import PiKVMWebsocket, CONNECTION_ERRORS
 
 class PiKVMStreamer(PiKVMEndpoints):
 
-    def _await_streamer_initialization(self, timeout=30):
+    def _new_websocket(self, activate_streamer=False):
+        """
+        Builds a websocket to this PiKVM with the client's settings (ws_timeout). Every websocket the
+        client opens comes from here, the streamer one included.
+
+        Parameters:
+        - activate_streamer: Ask kvmd to run the video streamer while it is open (default is False).
+
+        Returns:
+        - PiKVMWebsocket: The connected websocket.
+        """
+        return PiKVMWebsocket(
+            self.hostname,
+            self.username,
+            self.password,
+            self.secret,
+            self.certificate_trusted,
+            activate_streamer=activate_streamer,
+            timeout=self.ws_timeout,
+        )
+
+    def _await_streamer_initialization(self, timeout=None, ws_client=None):
         """
         Awaits the streamer to be initialized.
         
+        The limit holds even when kvmd sends nothing: each read waits only for the time that is left.
+
         Parameters:
-        - timeout: Maximum time in seconds to wait for initialization (default is 30)
+        - timeout: Maximum time in seconds to wait for initialization (default is the client's
+          streamer_timeout, 30)
+        - ws_client: The websocket to read (default is the client's ws_client)
         
         Returns:
-        - bool: True if initialization succeeded, False if timed out
+        - bool: True if initialization succeeded, False if timed out or the websocket closed
         """
+        if timeout is None:
+            timeout = self.streamer_timeout
+        if ws_client is None:
+            ws_client = self.ws_client
         self.logger.info(f"Awaiting streamer initialization (timeout: {timeout}s)")
-        streamer_initialized = False
-        start_time = time.time()
-        
-        while not streamer_initialized:
-            # Check if timeout has been reached
-            if time.time() - start_time > timeout:
+        deadline = time.monotonic() + timeout
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 self.logger.warning(f"Streamer initialization timed out after {timeout} seconds")
                 return False
-                
             try:
-                message = self.ws_client.get_json_message()
+                message = ws_client.get_json_message(timeout=remaining)
                 self.logger.debug(f"Received message: {message}")
                 if (isinstance(message, dict) and 
                     message.get('event_type') == 'streamer' and 
                     message.get('event', {}).get('streamer', {}).get('source', {}).get('online', False)):
-                    streamer_initialized = True
+                    return True
+            except websocket.WebSocketTimeoutException:
+                continue
+            except CONNECTION_ERRORS as e:
+                # Every later read would fail the same way at once.
+                self.logger.warning(f"Streamer websocket failed while awaiting initialization: {e}")
+                return False
             except Exception as e:
                 self.logger.debug(f"Error processing streamer message: {e}")
                 continue
-        
-        return True
 
     def _ensure_streamer_started(self):
         """
-        Ensures the streamer is started.
+        Ensures the streamer is started: the client's websocket is one that runs it (stream=1) and kvmd
+        reports its video source online.
+
+        Raises:
+        - Exception: If kvmd does not report the source online within streamer_timeout. A new
+          streamer websocket is then closed and the client keeps its old websocket; a reconnected one is
+          reset, so the next call opens a new one.
+        - The websocket's connection errors, if it cannot connect. The client keeps its old websocket.
         """
-        if (self.ws_client is not None and not self.ws_client.streamer_active):
-            self.ws_client.close()
-            self.ws_client = None
-        
-        if self.ws_client is None:
-            self.logger.info("Starting new streamer enabled websocket")
-            self.ws_client = PiKVMWebsocket(
-                self.hostname, 
-                self.username, 
-                self.password, 
-                self.secret, 
-                self.certificate_trusted, 
-                activate_streamer=True
-            )
-            result = self._await_streamer_initialization()
-            if not result:
+        current = self.ws_client
+        if current is not None and current.streamer_active:
+            if current._ensure_connection():
+                return
+            # It reconnected: kvmd starts the stream again for the new connection.
+            if not self._await_streamer_initialization(ws_client=current):
                 self.logger.error("Failed to initialize streamer")
+                self.reset_streamer()
                 raise Exception("Failed to initialize streamer")
-        else:
-            streamer_initialized = self.ws_client._ensure_connection()
-            if not streamer_initialized:
-                result = self._await_streamer_initialization()
-                if not result:
-                    self.logger.error("Failed to initialize streamer")
-                    raise Exception("Failed to initialize streamer")
+            return
+
+        self.logger.info("Starting new streamer enabled websocket")
+        streamer_ws = self._new_websocket(activate_streamer=True)
+        if not self._await_streamer_initialization(ws_client=streamer_ws):
+            self.logger.error("Failed to initialize streamer")
+            # timeout=0: a websocket that did not answer will not answer the close either.
+            streamer_ws.close(timeout=0)
+            raise Exception("Failed to initialize streamer")
+        self.ws_client = streamer_ws
+        if current is not None:
+            current.close()
+
+    def reset_streamer(self):
+        """
+        Closes the streamer websocket and marks it inactive, so the next snapshot opens a new one instead
+        of trusting a connection that failed. Keys sent in between reconnect it as before.
+        """
+        ws_client = self.ws_client
+        if ws_client is None or not ws_client.streamer_active:
+            return
+        # timeout=0: the connection may be the one that failed, which will not answer the close.
+        ws_client.close(timeout=0)
+        ws_client.streamer_active = False
 
     
     def get_streamer_state(self, path="/api/streamer"):
@@ -133,6 +181,9 @@ class PiKVMStreamer(PiKVMEndpoints):
 
         Returns:
         - file: Path to the file.
+
+        Raises:
+        - requests.exceptions.Timeout: If the snapshot request times out (the streamer websocket is reset)
         """
         self._ensure_streamer_started()
 
@@ -147,7 +198,7 @@ class PiKVMStreamer(PiKVMEndpoints):
                 self.logger.warning("OCR off but txt extension found, changing to jpeg")
                 filename = f"{os.path.splitext(filename)[0]}.jpeg"
 
-        response = self._get(path, options)
+        response = self._get_snapshot(path, options)
         if not self._validate_streamer_response(response):
             self.ws_client.close()
             return self.get_streamer_snapshot(path, snapshot_path, filename, ocr)
@@ -158,6 +209,15 @@ class PiKVMStreamer(PiKVMEndpoints):
         f.close()
         self.logger.info(f"Writing snapshot to: {file}")
         return file
+
+    def _get_snapshot(self, path, options):
+        """The snapshot request. If it fails, the streamer websocket is reset first: the connection that failed
+        may be the network's, and the next snapshot should not trust it."""
+        try:
+            return self._get(path, options)
+        except Exception:
+            self.reset_streamer()
+            raise
 
     def get_streamer_image(self, path="/api/streamer/snapshot", max_retries=3) -> Image.Image:
         """
@@ -172,10 +232,11 @@ class PiKVMStreamer(PiKVMEndpoints):
         
         Raises:
         - Exception: If maximum retries are exceeded
+        - requests.exceptions.Timeout: If the snapshot request times out (the streamer websocket is reset)
         """
         self._ensure_streamer_started()
         options = "allow_offline=1"
-        response = self._get(path, options)
+        response = self._get_snapshot(path, options)
         if not self._validate_streamer_response(response):
             if max_retries <= 0:
                 self.logger.error("Failed to get valid streamer image after multiple attempts")

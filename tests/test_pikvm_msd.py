@@ -62,7 +62,8 @@ class TestPiKVM(unittest.TestCase):
         mock_post.assert_called_once_with(
             "https://example.com/api/msd/set_params?image=test&cdrom=0",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
 
         with self.assertRaises(BaseException):
@@ -72,21 +73,24 @@ class TestPiKVM(unittest.TestCase):
         mock_post.assert_called_with(
             "https://example.com/api/msd/set_params?image=test&cdrom=1",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
 
         self.pikvm_instance.set_msd_parameters(image_name="test", flash=True)
         mock_post.assert_called_with(
             "https://example.com/api/msd/set_params?image=test&cdrom=0",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
 
         self.pikvm_instance.set_msd_parameters(image_name="test", flash=False, cdrom=True)
         mock_post.assert_called_with(
             "https://example.com/api/msd/set_params?image=test&cdrom=1",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
 
     @patch('requests.post')
@@ -98,14 +102,16 @@ class TestPiKVM(unittest.TestCase):
         mock_post.assert_called_with(
             "https://example.com/api/msd/write_remote?url=https://mytest.com/test.iso",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
 
         self.pikvm_instance.upload_msd_remote(remote="https://mytest.com/test.iso", image_name="test2")
         mock_post.assert_called_with(
             "https://example.com/api/msd/write_remote?url=https://mytest.com/test.iso&image=test2",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
 
     @patch('requests.post')
@@ -117,7 +123,8 @@ class TestPiKVM(unittest.TestCase):
         mock_post.assert_called_with(
             "https://example.com/api/msd/set_connected?connected=1",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
 
     @patch('requests.post')
@@ -129,7 +136,8 @@ class TestPiKVM(unittest.TestCase):
         mock_post.assert_called_with(
             "https://example.com/api/msd/set_connected?connected=0",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
 
     @patch('requests.post')
@@ -141,7 +149,8 @@ class TestPiKVM(unittest.TestCase):
         mock_post.assert_called_with(
             "https://example.com/api/msd/remove?image=test.iso",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
 
     @patch('requests.post')
@@ -153,5 +162,6 @@ class TestPiKVM(unittest.TestCase):
         mock_post.assert_called_with(
             "https://example.com/api/msd/reset",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )

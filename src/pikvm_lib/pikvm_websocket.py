@@ -2,6 +2,9 @@
 Module for interacting with PiKVM server using WebSocket
 """
 
+from collections import deque
+from contextlib import contextmanager
+from typing import Optional
 from urllib.parse import urljoin
 
 import websocket
@@ -10,8 +13,20 @@ import time
 import re
 import json
 
-from pikvm_lib.pikvm_aux.pikvm_aux import BuildPiKVM
+from pikvm_lib.pikvm_aux.pikvm_aux import BuildPiKVM, DEFAULT_WS_TIMEOUT, DEFAULT_CHECK_TIMEOUT
 from pikvm_lib.keymaps import KEYMAP_BASE,KEYMAP_SHIFT, TYPEABLE_CHARACTERS, describe_untypeable
+
+# What a websocket raises when its connection is gone or does not answer in time:
+# websocket-client's own errors (closed, timeout, protocol) and the socket's
+# (ConnectionResetError, BrokenPipeError, TimeoutError, ssl.SSLError).
+CONNECTION_ERRORS = (websocket.WebSocketException, OSError)
+
+# Text messages check_connection reads while it waits for its pong, kept for
+# get_json_message. Bounded: nobody may ever read them.
+PENDING_MESSAGES_LIMIT = 64
+
+# Marks a timeout argument that was not given, since None means "no timeout".
+_UNSET = object()
 
 
 class PiKVMWebsocket(BuildPiKVM):
@@ -20,7 +35,8 @@ class PiKVMWebsocket(BuildPiKVM):
     """
 
     def __init__(self, hostname: str, username: str, password: str, secret: str = None, cert_trusted: bool = False,
-                 extra_verbose: bool = False, max_retries: int = 3, retry_delay: float = 1.0, activate_streamer: bool = False):
+                 extra_verbose: bool = False, max_retries: int = 3, retry_delay: float = 1.0, activate_streamer: bool = False,
+                 timeout: Optional[float] = DEFAULT_WS_TIMEOUT):
 
         """
         Initialize PiKVMWebsocket object
@@ -33,6 +49,8 @@ class PiKVMWebsocket(BuildPiKVM):
         :param extra_verbose: Print extra logging information (optional)
         :param max_retries: Maximum number of connection retry attempts (optional)
         :param retry_delay: Delay between retry attempts in seconds (optional)
+        :param timeout: Seconds for the connect (TCP, TLS and the upgrade), then for each recv, send and ping
+            (default 15). None waits as long as it takes.
         """
         super().__init__(hostname, username, password, secret, schema="wss", cert_trusted=cert_trusted)
 
@@ -40,6 +58,8 @@ class PiKVMWebsocket(BuildPiKVM):
         self.max_retries = max_retries
         self.retry_delay = retry_delay
         self.extra_verbose = extra_verbose
+        self.timeout = timeout
+        self._pending = deque(maxlen=PENDING_MESSAGES_LIMIT)
         self.ws = self._connect()
         self.streamer_active = activate_streamer
         self.map_csv = KEYMAP_BASE
@@ -72,8 +92,12 @@ class PiKVMWebsocket(BuildPiKVM):
                 else:
                     ws = websocket.WebSocket()
                 url = urljoin(self.base_url, self.base_wss)
-                ws.connect(url, header=self.headers)
+                # The timeout is set on the socket before it connects, and stays
+                # on it for every later recv, send and ping.
+                ws.connect(url, header=self.headers, timeout=self.timeout)
                 self.logger.debug(f"Connected to {url} successfully")
+                # Messages from the old connection are about a state that is gone.
+                self._pending.clear()
                 return ws
             except Exception as e:
                 last_exception = e
@@ -89,21 +113,90 @@ class PiKVMWebsocket(BuildPiKVM):
         """
         Ensure WebSocket connection is active, reconnect if necessary
 
-        :return: None
+        A ping that goes out does not prove the connection is alive: on a connection
+        the network dropped it only fills the send buffer. check_connection waits for
+        the answer.
+
+        :return: True if the connection was kept, False if it was reconnected
         """
         try:
             self.ws.ping()
-        except (websocket.WebSocketConnectionClosedException, 
-                websocket.WebSocketException,
-                ssl.SSLEOFError) as e:
+        except CONNECTION_ERRORS as e:
             self.logger.info(f"WebSocket connection lost: {e}. Attempting to reconnect...")
-            try:
-                self.ws.close()
-            except Exception:
-                pass
+            self._close_quietly()
             self.ws = self._connect()
             return False
         return True
+
+    def _close_quietly(self):
+        """Close a websocket whose connection failed, at once: without waiting for kvmd's reply to the close
+        (websocket-client waits up to 3 s, which a dead connection never sends), and ignoring errors."""
+        try:
+            self.ws.close(timeout=0)
+        except Exception:
+            pass
+
+    def check_connection(self, timeout: Optional[float] = DEFAULT_CHECK_TIMEOUT, reconnect: bool = True) -> bool:
+        """
+        Check that kvmd still answers on this websocket: send a ping and wait for its pong.
+
+        Unlike a plain ping, this finds a connection the network dropped without either side
+        noticing, where sends go nowhere without an error. It costs one round trip to the PiKVM,
+        and up to `timeout` when the connection is dead. Text messages read while waiting are
+        kept for get_json_message.
+
+        :param timeout: Seconds to wait for the pong (default 3). None waits as long as it takes.
+        :param reconnect: Reconnect when there is no pong (default True); its errors are raised.
+        :return: True if kvmd answered, False if it did not (and the websocket was reconnected
+            when `reconnect` is set)
+        """
+        payload = f"pikvm-lib-check-{time.monotonic_ns()}".encode()
+        deadline = None if timeout is None else time.monotonic() + timeout
+        alive = False
+        try:
+            with self._socket_timeout(timeout):
+                self.ws.ping(payload)
+                while True:
+                    if deadline is not None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        self.ws.settimeout(remaining)
+                    opcode, frame = self.ws.recv_data_frame(control_frame=True)
+                    if opcode == websocket.ABNF.OPCODE_PONG:
+                        # A pong to an earlier ping (_ensure_connection's) does not count.
+                        if frame.data == payload:
+                            alive = True
+                            break
+                    elif opcode == websocket.ABNF.OPCODE_TEXT:
+                        data = frame.data
+                        self._pending.append(data.decode('utf-8', 'replace') if isinstance(data, bytes) else data)
+                    elif opcode == websocket.ABNF.OPCODE_CLOSE:
+                        break
+        except CONNECTION_ERRORS as e:
+            self.logger.info(f"WebSocket connection check failed: {e}")
+        if not alive:
+            self.logger.info(f"WebSocket did not answer a ping within {timeout} seconds")
+            if reconnect:
+                self._close_quietly()
+                self.ws = self._connect()
+        return alive
+
+    @contextmanager
+    def _socket_timeout(self, timeout):
+        """Use `timeout` on the websocket for the block, then restore its own."""
+        if timeout is _UNSET:
+            yield
+            return
+        previous = self.ws.gettimeout()
+        self.ws.settimeout(timeout)
+        try:
+            yield
+        finally:
+            try:
+                self.ws.settimeout(previous)
+            except Exception:
+                pass
 
     def _send_with_retry(self, event_str: str):
         """
@@ -117,19 +210,14 @@ class PiKVMWebsocket(BuildPiKVM):
                 self._ensure_connection()
                 self.ws.send(event_str)
                 return
-            except (websocket.WebSocketConnectionClosedException, 
-                   websocket.WebSocketException, 
-                   ssl.SSLEOFError) as e:
+            except CONNECTION_ERRORS as e:
                 retries += 1
                 if retries >= self.max_retries:
                     self.logger.error(f"Failed to send WebSocket message after {self.max_retries} attempts: {e}")
                     raise
                 self.logger.info(f"Send attempt {retries} failed: {e}. Retrying in {self.retry_delay} seconds...")
                 time.sleep(self.retry_delay)
-                try:
-                    self.ws.close()
-                except Exception:
-                    pass
+                self._close_quietly()
                 self.ws = self._connect()
 
     def close(self, **kwargs):
@@ -140,13 +228,21 @@ class PiKVMWebsocket(BuildPiKVM):
         """
         self.ws.close(**kwargs)
     
-    def get_json_message(self):
+    def get_json_message(self, timeout=_UNSET):
         """
         Receive and parse a JSON message from the WebSocket connection.
         
+        :param timeout: Seconds to wait for this message (default is the websocket's timeout; None waits
+            as long as it takes)
         :return: Parsed JSON message as a Python object, or None if parsing fails
+        :raises websocket.WebSocketTimeoutException: If no message arrives in time
+        :raises websocket.WebSocketConnectionClosedException: If the connection is closed
         """
-        message = self.ws.recv()
+        if self._pending:
+            message = self._pending.popleft()
+        else:
+            with self._socket_timeout(timeout):
+                message = self.ws.recv()
         try:
             return json.loads(message)
         except json.JSONDecodeError as e:
