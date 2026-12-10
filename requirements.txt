@@ -10,7 +10,7 @@ charset-normalizer==3.5.3
     # via requests
 idna==3.20
     # via requests
-pyotp==2.12.2
+pyotp==2.12.4
     # via pikvm-lib (pyproject.toml)
 requests==2.34.2
     # via pikvm-lib (pyproject.toml)
