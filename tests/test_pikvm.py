@@ -2,6 +2,7 @@ import unittest
 from tempfile import NamedTemporaryFile
 from unittest.mock import patch, MagicMock
 from pikvm_lib.pikvm import PiKVM
+from pikvm_lib.pikvm_aux.pikvm_aux import BuildPiKVM
 import mock_pikvm_response
 
 
@@ -49,3 +50,8 @@ class TestPiKVM(unittest.TestCase):
         auth = pikvm.isauth()
         self.assertEqual(auth, False)
         mock_get_auth.assert_called_with("/api/auth/check")
+
+    def test_build_pikvm_default_schema(self):
+        base = BuildPiKVM(self.hostname, self.username, self.password)
+        self.assertEqual(base.schema, "https")
+        self.assertEqual(base.base_url, "https://example.com/placeholder")
