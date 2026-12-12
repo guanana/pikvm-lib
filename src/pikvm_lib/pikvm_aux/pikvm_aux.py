@@ -6,7 +6,7 @@ import requests
 
 
 class BuildPiKVM:
-    def __init__(self, hostname, username, password, secret=None, schema="https://", cert_trusted=False):
+    def __init__(self, hostname, username, password, secret=None, schema="https", cert_trusted=False):
         """
         Initializes the PiKVM object.
 

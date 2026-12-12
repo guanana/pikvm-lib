@@ -236,6 +236,34 @@ class TestPiKVMWebsocket(unittest.TestCase):
         # 2 control, 2 for b
         self.assertEqual(self.pikvm_instance.ws.send.call_count, 4)
 
+    def test_send_input_quote_with_default_keymap(self):
+        mock_ws = mock.Mock()
+        shift_on, shift_off = create_special_event("ShiftLeft")
+        quote_on, quote_off = create_special_event("Quote")
+        with patch("websocket.WebSocket", return_value=mock_ws):
+            pikvm_ws = PiKVMWebsocket(self.hostname, self.username, self.password, secret=self.secret)
+        pikvm_ws.send_input('"')
+        mock_ws.send.assert_has_calls([
+            mock.call(shift_on),
+            mock.call(quote_on),
+            mock.call(quote_off),
+            mock.call(shift_off),
+        ])
+        self.assertEqual(mock_ws.send.call_count, 4)
+
+    def test_keymaps_no_syntax_warning(self):
+        import inspect
+        import warnings
+        import pikvm_lib.keymaps as keymaps
+
+        source = inspect.getsource(keymaps)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            compile(source, keymaps.__file__, "exec")
+        syntax_warnings = [w for w in caught if issubclass(w.category, SyntaxWarning)]
+        self.assertEqual(syntax_warnings, [])
+        self.assertEqual(keymaps.KEYMAP_BASE["\\s"], "Space")
+
 
 if __name__ == '__main__':
     unittest.main()

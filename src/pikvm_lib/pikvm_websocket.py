@@ -195,6 +195,7 @@ class PiKVMWebsocket(BuildPiKVM):
                 # Special case for "
                 if key == '"':
                     self._send_shift_key("Quote")
+                    return
 
                 self._send_shift_key(self.map_shift_csv[key])
             except KeyError:

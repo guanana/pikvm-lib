@@ -167,7 +167,7 @@ KEYMAP_BASE: Final[Mapping[str, str]] = {
     "\n":"Enter",
     "\b":"Backspace",
     "\t":"Tab",
-    "\s":"Space",
+    "\\s":"Space",
     "-":"Minus",
     "=":"Equal",
     "[":"BracketLeft",
