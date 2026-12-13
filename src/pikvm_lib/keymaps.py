@@ -1,4 +1,5 @@
-from typing import Final, Mapping
+import string
+from typing import Final, Mapping, Optional
 
 KEYMAP_PYAUTOGUI: Final[Mapping[str, str]] = {
     "\t": "Tab",
@@ -216,3 +217,16 @@ KEYMAP_BASE: Final[Mapping[str, str]] = {
     "<Pause>":"Pause",
     "<Power>":"Power"
 }
+
+
+# The characters a key press may be: printable ASCII, tab, "\n" and "\r", which
+# the US layout the key codes above assume has keys for. Anything else (a
+# non-ASCII letter, another control character) is refused rather than dropped.
+TYPEABLE_CHARACTERS: Final[frozenset] = frozenset(string.printable) - {"\x0b", "\x0c"}
+
+
+def describe_untypeable(char: str, position: Optional[int] = None) -> str:
+    """The error for a character there is no key for."""
+    where = f" at position {position}" if position is not None else ""
+    return (f"cannot type {char!r} (U+{ord(char):04X}){where}: the PiKVM keyboard "
+            f"has no key for it, so nothing was typed")
