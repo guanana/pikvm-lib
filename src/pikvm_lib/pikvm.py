@@ -34,6 +34,22 @@ class PiKVM(BuildPiKVM, PiKVMATX, PiKVMGPIO, PiKVMMSD, PiKVMStreamer, PiKVMMouse
         Attaches a websocket to the streamer.
         """
         self.ws_client = ws_client
+
+    def __enter__(self):
+        """Support for context manager."""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Ensure websocket client is closed when exiting context."""
+        self.close()
+
+    def close(self):
+        """Closes the attached WebSocket client if present."""
+        if self.ws_client is not None:
+            try:
+                self.ws_client.close()
+            finally:
+                self.ws_client = None
         
 
     def _auth(self, path="/api/auth/check"):
