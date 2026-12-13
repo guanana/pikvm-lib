@@ -126,19 +126,89 @@ class TestPiKVMMouse(unittest.TestCase):
         }
         self.mouse.ws_client._send_with_retry.assert_called_once_with(json.dumps(expected_event))
 
+    def _wheel_event(self, x, y):
+        return {"event_type": "mouse_wheel", "event": {"delta": {"x": x, "y": y}}}
+
     def test_send_mouse_wheel_event(self):
-        # Test sending mouse wheel events
+        # An int is the vertical delta; kvmd reads it as {"x": 0, "y": delta}
         test_cases = [
-            (1, {"event_type": "mouse_wheel", "event": {"delta": 1}}),  # Scroll up
-            (-1, {"event_type": "mouse_wheel", "event": {"delta": -1}}),  # Scroll down
-            (5, {"event_type": "mouse_wheel", "event": {"delta": 5}}),  # Multiple lines up
-            (-3, {"event_type": "mouse_wheel", "event": {"delta": -3}})  # Multiple lines down
+            (1, self._wheel_event(0, 1)),  # One step up
+            (-1, self._wheel_event(0, -1)),  # One step down
+            (5, self._wheel_event(0, 5)),  # The web UI's default step, up
+            (-5, self._wheel_event(0, -5)),  # The web UI's default step, down
+            (127, self._wheel_event(0, 127)),  # Largest kvmd takes
+            (-127, self._wheel_event(0, -127)),  # Smallest kvmd takes
+            (0, self._wheel_event(0, 0)),
         ]
-        
+
         for delta, expected_event in test_cases:
             self.mouse.ws_client.reset_mock()
             self.mouse.send_mouse_wheel_event(delta)
             self.mouse.ws_client._send_with_retry.assert_called_once_with(json.dumps(expected_event))
+
+    def test_send_mouse_wheel_event_horizontal(self):
+        # delta_x scrolls sideways alongside the vertical delta
+        self.mouse.send_mouse_wheel_event(0, delta_x=-5)
+        self.mouse.ws_client._send_with_retry.assert_called_once_with(json.dumps(self._wheel_event(-5, 0)))
+
+        self.mouse.ws_client.reset_mock()
+        self.mouse.send_mouse_wheel_event(3, delta_x=2)
+        self.mouse.ws_client._send_with_retry.assert_called_once_with(json.dumps(self._wheel_event(2, 3)))
+
+    def test_send_mouse_wheel_event_dict(self):
+        # A {"x", "y"} dict is sent as is (callers that worked around older versions pass one)
+        test_cases = [
+            ({"x": 0, "y": 5}, self._wheel_event(0, 5)),
+            ({"x": 0, "y": -5}, self._wheel_event(0, -5)),
+            ({"x": 4, "y": -2}, self._wheel_event(4, -2)),
+            ({"y": 3}, self._wheel_event(0, 3)),  # A missing axis is 0
+            ({"x": -1}, self._wheel_event(-1, 0)),
+        ]
+
+        for delta, expected_event in test_cases:
+            self.mouse.ws_client.reset_mock()
+            self.mouse.send_mouse_wheel_event(delta)
+            self.mouse.ws_client._send_with_retry.assert_called_once_with(json.dumps(expected_event))
+
+    def test_send_mouse_wheel_event_out_of_range(self):
+        # Values outside -127..127 are rejected, not clamped
+        invalid_calls = [
+            ((128,), {}),
+            ((-128,), {}),
+            ((1000,), {}),
+            ((0,), {"delta_x": 128}),
+            ((0,), {"delta_x": -200}),
+            (({"x": 0, "y": 128},), {}),
+            (({"x": -128, "y": 0},), {}),
+        ]
+
+        for args, kwargs in invalid_calls:
+            self.mouse.ws_client.reset_mock()
+            with self.assertRaises(ValueError) as context:
+                self.mouse.send_mouse_wheel_event(*args, **kwargs)
+            self.assertIn("outside -127..127", str(context.exception))
+            self.mouse.ws_client._send_with_retry.assert_not_called()
+
+    def test_send_mouse_wheel_event_invalid(self):
+        # Non-int deltas, unknown dict keys and delta_x beside a dict are rejected
+        invalid_calls = [
+            ((1.5,), {}, "is not an int"),
+            (("5",), {}, "is not an int"),
+            ((True,), {}, "is not an int"),
+            ((None,), {}, "is not an int"),
+            ((1,), {"delta_x": 0.5}, "is not an int"),
+            (({"x": 0, "y": "5"},), {}, "is not an int"),
+            (({"x": 0, "y": 1, "z": 2},), {}, "Invalid mouse wheel delta keys"),
+            (({"delta": 1},), {}, "Invalid mouse wheel delta keys"),
+            (({"x": 0, "y": 1},), {"delta_x": 1}, "delta_x given with a delta dict"),
+        ]
+
+        for args, kwargs, message in invalid_calls:
+            self.mouse.ws_client.reset_mock()
+            with self.assertRaises(ValueError) as context:
+                self.mouse.send_mouse_wheel_event(*args, **kwargs)
+            self.assertIn(message, str(context.exception))
+            self.mouse.ws_client._send_with_retry.assert_not_called()
 
     def test_send_click(self):
         # Test sending a complete mouse click (press and release)
@@ -198,7 +268,7 @@ class TestPiKVMMouse(unittest.TestCase):
             
             mock_logger.reset_mock()
             self.mouse.send_mouse_wheel_event(1)
-            mock_logger.debug.assert_called_with("Mouse wheel delta: 1")
+            mock_logger.debug.assert_called_with("Mouse wheel delta: x=0, y=1")
 
 
 if __name__ == '__main__':

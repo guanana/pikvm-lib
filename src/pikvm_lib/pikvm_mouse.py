@@ -24,10 +24,23 @@ class MouseMoveEvent(TypedDict):
     event_type: Literal["mouse_move"]
     event: dict[Literal["to"], dict[Literal["x", "y"], int]]
 
+class MouseWheelDelta(TypedDict):
+    """Wheel steps on each axis, as kvmd reads them (-127 to 127 each)"""
+    x: int
+    y: int
+
+class MouseWheelEventData(TypedDict):
+    """Type definition for mouse wheel event data"""
+    delta: MouseWheelDelta
+
 class MouseWheelEvent(TypedDict):
     """Type definition for mouse wheel events"""
     event_type: Literal["mouse_wheel"]
-    event: dict[Literal["delta"], int]
+    event: MouseWheelEventData
+
+# kvmd clamps each wheel axis to a signed byte (kvmd.mouse.MouseDelta)
+MOUSE_WHEEL_DELTA_MIN = -127
+MOUSE_WHEEL_DELTA_MAX = 127
 
 Event = Union[KeyEvent, MouseButtonEvent, MouseMoveEvent, MouseWheelEvent]
 
@@ -111,21 +124,68 @@ class PiKVMMouse(PiKVMEndpoints):
         if self.extra_verbose:
             self.logger.debug(f"Mouse moved to x:{x}, y:{y} (KVM coords: {kvmx}, {kvmy})")
 
-    def send_mouse_wheel_event(self, delta: int):
+    def _valid_wheel_delta(self, value, axis: str) -> int:
+        """
+        Check one wheel axis: an int from -127 to 127.
+
+        Values outside that range are rejected, not clamped, so a caller
+        never scrolls less than it asked for without knowing.
+        """
+        if isinstance(value, bool) or not isinstance(value, int):
+            self.logger.error(f"Mouse wheel {axis} must be an int, got {value!r}")
+            raise ValueError(f"Invalid mouse wheel {axis} delta: {value!r} is not an int")
+        if not MOUSE_WHEEL_DELTA_MIN <= value <= MOUSE_WHEEL_DELTA_MAX:
+            self.logger.error(
+                f"Mouse wheel {axis} must be between {MOUSE_WHEEL_DELTA_MIN} and {MOUSE_WHEEL_DELTA_MAX}, got {value}"
+            )
+            raise ValueError(
+                f"Invalid mouse wheel {axis} delta: {value} is outside "
+                f"{MOUSE_WHEEL_DELTA_MIN}..{MOUSE_WHEEL_DELTA_MAX}; send several events instead"
+            )
+        return value
+
+    def send_mouse_wheel_event(self, delta: Union[int, MouseWheelDelta], delta_x: int = 0):
         """
         Send a mouse wheel event to the PiKVM server.
 
-        :param delta: Wheel movement delta (-1 for down, 1 for up)
+        kvmd takes a wheel delta per axis, each from -127 to 127. Positive y
+        scrolls up and negative y scrolls down; positive x scrolls right and
+        negative x scrolls left. PiKVM's web UI sends 5 per wheel step by
+        default (its scroll rate setting, 1 to 25).
+
+        :param delta: Vertical wheel delta (-127 to 127), or a dict
+            ``{"x": ..., "y": ...}`` with both axes, sent as is
+        :param delta_x: Horizontal wheel delta (-127 to 127) when ``delta``
+            is an int. Must be left at 0 when ``delta`` is a dict.
+        :raises ValueError: if a delta is not an int or is outside -127..127
+            (values are rejected, not clamped)
         """
+        if isinstance(delta, dict):
+            unknown = set(delta) - {"x", "y"}
+            if unknown:
+                self.logger.error(f"Mouse wheel delta dict takes only 'x' and 'y', got {sorted(unknown)}")
+                raise ValueError(f"Invalid mouse wheel delta keys: {sorted(unknown)}")
+            if delta_x != 0:
+                self.logger.error("Pass delta_x either in the delta dict or as delta_x, not both")
+                raise ValueError("Invalid mouse wheel delta: delta_x given with a delta dict")
+            wheel_x = self._valid_wheel_delta(delta.get("x", 0), "x")
+            wheel_y = self._valid_wheel_delta(delta.get("y", 0), "y")
+        else:
+            wheel_x = self._valid_wheel_delta(delta_x, "x")
+            wheel_y = self._valid_wheel_delta(delta, "y")
+
         event: MouseWheelEvent = {
             "event_type": "mouse_wheel",
             "event": {
-                "delta": delta
+                "delta": {
+                    "x": wheel_x,
+                    "y": wheel_y
+                }
             }
         }
         self.ws_client._send_with_retry(json.dumps(event))
         if self.extra_verbose:
-            self.logger.debug(f"Mouse wheel delta: {delta}")
+            self.logger.debug(f"Mouse wheel delta: x={wheel_x}, y={wheel_y}")
 
     def send_click(self, button: Literal["left", "right", "middle", "up", "down"], delay: float = 0.05):
         """
