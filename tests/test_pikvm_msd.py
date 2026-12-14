@@ -2,6 +2,7 @@ import unittest
 from tempfile import NamedTemporaryFile
 from unittest.mock import patch, MagicMock
 from pikvm_lib.pikvm import PiKVM
+from pikvm_lib.pikvm_aux.pikvm_aux import DEFAULT_UPLOAD_TIMEOUT
 import mock_pikvm_response
 import os
 
@@ -103,7 +104,7 @@ class TestPiKVM(unittest.TestCase):
             "https://example.com/api/msd/write_remote?url=https://mytest.com/test.iso",
             headers=self.pikvm_instance.headers,
             verify=False,
-            timeout=self.pikvm_instance.http_timeout
+            timeout=DEFAULT_UPLOAD_TIMEOUT
         )
 
         self.pikvm_instance.upload_msd_remote(remote="https://mytest.com/test.iso", image_name="test2")
@@ -111,7 +112,7 @@ class TestPiKVM(unittest.TestCase):
             "https://example.com/api/msd/write_remote?url=https://mytest.com/test.iso&image=test2",
             headers=self.pikvm_instance.headers,
             verify=False,
-            timeout=self.pikvm_instance.http_timeout
+            timeout=DEFAULT_UPLOAD_TIMEOUT
         )
 
     @patch('requests.post')

@@ -140,6 +140,13 @@ class TestStreamerTimeouts(unittest.TestCase):
         ws_client = self.client(self.server(handshake=True, messages=messages), timeout=2)
         self.assertTrue(self.pikvm_instance._await_streamer_initialization(ws_client=ws_client, timeout=2))
 
+    def test_no_streamer_timeout_waits_as_long_as_it_takes(self):
+        self.pikvm_instance.streamer_timeout = None
+        ws_client = MagicMock()
+        ws_client.get_json_message.side_effect = [websocket.WebSocketTimeoutException(), ONLINE_EVENT]
+        self.assertTrue(self.pikvm_instance._await_streamer_initialization(ws_client=ws_client))
+        self.assertEqual([c.kwargs["timeout"] for c in ws_client.get_json_message.call_args_list], [None, None])
+
     # ---- the websocket factory -----------------------------------------------
 
     def test_every_websocket_has_the_clients_timeout(self):
@@ -191,6 +198,16 @@ class TestStreamerTimeouts(unittest.TestCase):
                 self.pikvm_instance._ensure_streamer_started()
         streamer.close.assert_called_once_with(timeout=0)
         self.assertFalse(streamer.streamer_active)
+
+    def test_a_reset_streamer_websocket_reconnects_without_the_stream(self):
+        with patch.object(websocket.WebSocket, "connect"):
+            from pikvm_lib.pikvm_websocket import PiKVMWebsocket
+            streamer = PiKVMWebsocket("example.com", "user", "password", activate_streamer=True)
+        self.assertEqual(streamer.base_wss, "/api/ws?stream=1")
+        self.pikvm_instance.ws_client = streamer
+        self.pikvm_instance.reset_streamer()
+        self.assertFalse(streamer.streamer_active)
+        self.assertEqual(streamer.base_wss, "/api/ws?stream=0")
 
     # ---- a failed snapshot -----------------------------------------------------
 

@@ -52,11 +52,12 @@ class PiKVMStreamer(PiKVMEndpoints):
         if ws_client is None:
             ws_client = self.ws_client
         self.logger.info(f"Awaiting streamer initialization (timeout: {timeout}s)")
-        deadline = time.monotonic() + timeout
+        deadline = None if timeout is None else time.monotonic() + timeout
 
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            # None: no limit, each read waits as long as it takes.
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
                 self.logger.warning(f"Streamer initialization timed out after {timeout} seconds")
                 return False
             try:
@@ -120,6 +121,8 @@ class PiKVMStreamer(PiKVMEndpoints):
         # timeout=0: the connection may be the one that failed, which will not answer the close.
         ws_client.close(timeout=0)
         ws_client.streamer_active = False
+        # A later reconnect (a key sent in between) must not start the stream again.
+        ws_client.base_wss = "/api/ws?stream=0"
 
     
     def get_streamer_state(self, path="/api/streamer"):

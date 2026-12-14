@@ -3,6 +3,7 @@ Every HTTP request has a timeout, and a server that accepts and never answers fa
 the call instead of hanging it.
 """
 
+import os
 import tempfile
 import time
 import unittest
@@ -77,11 +78,23 @@ class TestHttpTimeouts(unittest.TestCase):
     @patch('requests.post')
     def test_an_image_upload_has_its_own_timeout(self, mock_post):
         client = self.client()
-        with tempfile.NamedTemporaryFile() as image:
-            client.upload_msd_image(image.name, image_name="test.iso")
+        # A directory, not an open NamedTemporaryFile: Windows does not let a file open for writing be opened again.
+        with tempfile.TemporaryDirectory() as directory:
+            image = os.path.join(directory, "test.iso")
+            with open(image, "wb"):
+                pass
+            client.upload_msd_image(image, image_name="test.iso")
             self.assertEqual(mock_post.call_args.kwargs["timeout"], DEFAULT_UPLOAD_TIMEOUT)
-            client.upload_msd_image(image.name, image_name="test.iso", timeout=None)
+            client.upload_msd_image(image, image_name="test.iso", timeout=None)
             self.assertIsNone(mock_post.call_args.kwargs["timeout"])
+
+    @patch("requests.post")
+    def test_a_remote_upload_has_the_upload_timeout(self, mock_post):
+        client = self.client()
+        client.upload_msd_remote("https://example.com/test.iso")
+        self.assertEqual(mock_post.call_args.kwargs["timeout"], DEFAULT_UPLOAD_TIMEOUT)
+        client.upload_msd_remote("https://example.com/test.iso", timeout=None)
+        self.assertIsNone(mock_post.call_args.kwargs["timeout"])
 
     def test_a_server_that_never_answers_times_out(self):
         server = LocalServer(handshake=False)
