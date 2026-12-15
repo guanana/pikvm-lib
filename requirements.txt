@@ -4,7 +4,7 @@
 #
 #    pip-compile pyproject.toml
 #
-certifi==2025.10.5
+certifi==2026.10.18
     # via requests
 charset-normalizer==3.5.3
     # via requests
