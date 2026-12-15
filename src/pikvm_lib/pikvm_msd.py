@@ -1,6 +1,7 @@
 import os
 
 from pikvm_lib.pikvm_aux.pikvm_endpoints_base import PiKVMEndpoints
+from pikvm_lib.pikvm_aux.pikvm_aux import DEFAULT_UPLOAD_TIMEOUT
 
 
 class PiKVMMSD(PiKVMEndpoints):
@@ -16,7 +17,7 @@ class PiKVMMSD(PiKVMEndpoints):
         """
         return self.get_endpoint_state("/api/msd")
 
-    def upload_msd_image(self, filepath, image_name=None, path="/api/msd/write"):
+    def upload_msd_image(self, filepath, image_name=None, path="/api/msd/write", timeout=DEFAULT_UPLOAD_TIMEOUT):
         """
         Uploads an MSD (Mass Storage Device) image from a local file.
 
@@ -24,6 +25,8 @@ class PiKVMMSD(PiKVMEndpoints):
         - filepath: The path to the local image file.
         - image_name: The name to assign to the uploaded image (default is the base name of the file).
         - path: The MSD image upload endpoint path (default is "/api/msd/write").
+        - timeout: The upload's timeout, as requests takes it (default is (10, 300): kvmd answers only after
+          the last byte is written). None waits as long as it takes.
 
         Returns:
         - None
@@ -32,13 +35,13 @@ class PiKVMMSD(PiKVMEndpoints):
             image_name = os.path.basename(filepath)
         try:
             with open(filepath, 'rb') as f:
-                self._post(path, options=f"image={image_name}", data=f)
+                self._post(path, options=f"image={image_name}", data=f, timeout=timeout)
         except FileNotFoundError:
             self.logger.error("Please specify a correct path for the iso you want to upload")
             raise
         self.logger.warning(f"Image {image_name} uploaded")
 
-    def upload_msd_remote(self, remote, image_name=None, path="/api/msd/write_remote"):
+    def upload_msd_remote(self, remote, image_name=None, path="/api/msd/write_remote", timeout=DEFAULT_UPLOAD_TIMEOUT):
         """
         Uploads an MSD (Mass Storage Device) image from a remote location.
 
@@ -46,6 +49,8 @@ class PiKVMMSD(PiKVMEndpoints):
         - remote: The URL of the remote image.
         - image_name: The name to assign to the uploaded image (default is the base name of the remote file).
         - path: The MSD remote image upload endpoint path (default is "/api/msd/write_remote").
+        - timeout: The request's timeout, as requests takes it (default is (10, 300), as for upload_msd_image,
+          since the PiKVM downloads the whole image). None waits as long as it takes.
 
         Returns:
         - None
@@ -55,7 +60,7 @@ class PiKVMMSD(PiKVMEndpoints):
             opts = url_opts
         else:
             opts = f"{url_opts}&image={image_name}"
-        self._post(path, options=opts)
+        self._post(path, options=opts, timeout=timeout)
 
     def set_msd_parameters(self, image_name, cdrom=False, flash=True, path="/api/msd/set_params"):
         """

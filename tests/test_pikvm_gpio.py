@@ -37,13 +37,15 @@ class TestPiKVM(unittest.TestCase):
         mock_post.assert_called_with(
             f"https://example.com/api/gpio/switch?channel={channel}&state=1&wait=1",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
         self.pikvm_instance.switch_gpio_channel(channel=channel, state=1, wait=None)
         mock_post.assert_called_with(
             f"https://example.com/api/gpio/switch?channel={channel}&state=1",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
 
     @patch('requests.post')
@@ -56,11 +58,13 @@ class TestPiKVM(unittest.TestCase):
         mock_post.assert_called_with(
             f"https://example.com/api/gpio/pulse?channel={channel}",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )
         self.pikvm_instance.pulse_gpio_channel(channel=channel)
         mock_post.assert_called_with(
             f"https://example.com/api/gpio/pulse?channel={channel}&delay=0&wait=1",
             headers=self.pikvm_instance.headers,
-            verify=False
+            verify=False,
+            timeout=self.pikvm_instance.http_timeout
         )

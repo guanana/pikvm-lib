@@ -37,14 +37,16 @@ class TestPiKVM(unittest.TestCase):
             mock_post.assert_called_with(
                 f"https://example.com/api/atx/power?action={actions}",
                 headers=self.pikvm_instance.headers,
-                verify=False
+                verify=False,
+                timeout=self.pikvm_instance.http_timeout
             )
         with self.assertRaises(BaseException):
             self.pikvm_instance.set_atx_power(action='wrong')
             mock_post.assert_called_with(
                 "https://example.com/api/atx/power?action=wrong",
                 headers=self.pikvm_instance.headers,
-                verify=False
+                verify=False,
+                timeout=self.pikvm_instance.http_timeout
             )
 
     @patch('requests.post')
@@ -58,7 +60,8 @@ class TestPiKVM(unittest.TestCase):
             mock_post.assert_called_with(
                 f"https://example.com/api/atx/click?button={button}",
                 headers=self.pikvm_instance.headers,
-                verify=False
+                verify=False,
+                timeout=self.pikvm_instance.http_timeout
             )
 
         with self.assertRaises(BaseException):
@@ -66,5 +69,6 @@ class TestPiKVM(unittest.TestCase):
             mock_post.assert_called_once_with(
                 "https://example.com/api/atx/click?button=on",
                 headers=self.pikvm_instance.headers,
-                verify=False
+                verify=False,
+                timeout=self.pikvm_instance.http_timeout
             )
