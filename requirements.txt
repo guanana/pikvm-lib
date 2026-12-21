@@ -14,7 +14,7 @@ pyotp==2.12.4
     # via pikvm-lib (pyproject.toml)
 requests==2.34.2
     # via pikvm-lib (pyproject.toml)
-urllib3==2.8.0
+urllib3==2.8.1
     # via requests
 websocket-client==1.9.2
     # via pikvm-lib (pyproject.toml)
